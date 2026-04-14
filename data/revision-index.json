@@ -1,0 +1,75 @@
+{
+  "districts": [
+    {
+      "name": "South Market",
+      "status": "self-adjusting",
+      "changes": [
+        "fountain_shift",
+        "vendor_realignment",
+        "improved_airflow",
+        "stall_shadow_shift",
+        "lane_shortening",
+        "queue_memory"
+      ]
+    },
+    {
+      "name": "Administrative Quarter",
+      "status": "anticipatory",
+      "changes": [
+        "future_room",
+        "self-writing_directive",
+        "reply_before_request",
+        "archive_relabeling",
+        "committee_preminutes",
+        "agenda_backfill"
+      ]
+    },
+    {
+      "name": "School Annex",
+      "status": "prefigured",
+      "changes": [
+        "chalk_outline",
+        "early_sunlight",
+        "doorframe_imprint",
+        "shadow_threshold",
+        "bell_pre-echo"
+      ]
+    },
+    {
+      "name": "River Steps",
+      "status": "stabilized",
+      "changes": [
+        "missing_step_return"
+      ]
+    },
+    {
+      "name": "North Tram Yard",
+      "status": "self-routing",
+      "changes": [
+        "platform_extension",
+        "schedule_preprint",
+        "lantern_retiming",
+        "pedestrian_detour",
+        "signal_hum_sync",
+        "stair_clearance_bias",
+        "platform_echo"
+      ]
+    },
+    {
+      "name": "Lantern Street",
+      "status": "wind-corrected",
+      "changes": [
+        "oven_draft_fix",
+        "lamp_spacing",
+        "queue_widening",
+        "bread_uplift"
+      ]
+    },
+    {
+      "name": "Old Reservoir",
+      "status": "pending",
+      "changes": []
+    }
+  ],
+  "revision": 9
+}

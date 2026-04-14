@@ -1,0 +1,42 @@
+{
+  "name": "@your-npm-username/pi-diff",
+  "version": "0.1.0",
+  "description": "Prompt-cycle workspace diff sidebar for pi",
+  "type": "module",
+  "license": "Apache-2.0",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "diff",
+    "terminal",
+    "tui"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "extensions/",
+    "README.md",
+    "LICENSE"
+  ],
+  "peerDependencies": {
+    "@mariozechner/pi-coding-agent": "*",
+    "@mariozechner/pi-tui": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions"
+    ]
+  },
+  "scripts": {
+    "pack:dry": "npm pack --dry-run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kyerpotts/pi-diff.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kyerpotts/pi-diff/issues"
+  },
+  "homepage": "https://github.com/kyerpotts/pi-diff#readme"
+}

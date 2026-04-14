@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Validate package metadata
+        run: |
+          node --input-type=module <<'EOF'
+          import pkg from './package.json' with { type: 'json' };
+          if (!pkg.name) throw new Error('package.json is missing name');
+          if (!pkg.version) throw new Error('package.json is missing version');
+          if (!pkg.pi?.extensions?.length) throw new Error('package.json is missing pi.extensions');
+          EOF
+
+      - name: Check publish tarball
+        run: npm pack --dry-run

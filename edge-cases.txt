@@ -1,0 +1,23 @@
+EDGE CASES
+
+repeat me
+repeat me?
+repeat me
+
+line with  internal    spacing
+line-with-a-very-very-very-very-very-very-very-very-very-very-very-very-very-very-long-fragment-to-force-horizontal-scrolling-in-some-diff-views-and-then-keep-going-past-what-feels-reasonable
+tab	separated	values
+tab	separated	value
+
+[section break]
+
+same prefix: alpha-001
+same prefix: alpha-002a
+same prefix: alpha-002b
+same prefix: alpha-003
+same prefix: alpha-003
+same prefix: ALPHA-003
+  indented line
+	indented with tab
+cafe
+café
