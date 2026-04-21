@@ -62,7 +62,10 @@ export interface SharedState {
 	sidebarVisible: boolean;
 	focusRequested: boolean;
 	promptPreview: string;
-	startSnapshot: import("./snapshot").WorkspaceSnapshot | null;
+	workspaceSnapshot: import("./snapshot").WorkspaceSnapshot | null;
+	cycleBeforeFiles: Map<string, import("./snapshot").SnapshotEntry>;
+	cycleAfterFiles: Map<string, import("./snapshot").SnapshotEntry>;
+	pendingTrackedFiles: Map<string, string>;
 	handle: OverlayHandle | null;
 	component: SidebarComponentRef | null;
 	requestRender: (() => void) | null;

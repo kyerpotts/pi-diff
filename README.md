@@ -2,12 +2,12 @@
 
 Prompt-cycle workspace diff sidebar for pi.
 
-`pi-diff` snapshots the workspace at prompt start and prompt end, then shows the net file changes in a right-hand sidebar. It is designed to feel native to pi: full-height, keyboard navigable, theme-aware, and rendered with pi's built-in diff renderer.
+`pi-diff` snapshots files lazily as tools mutate them, then shows the net prompt-cycle changes in a right-hand sidebar. `write` and `edit` are tracked per file just before they run, while broader mutators like `bash` fall back to a full workspace sync after the tool completes. It is designed to feel native to pi: full-height, keyboard navigable, theme-aware, and rendered with pi's built-in diff renderer.
 
 ## Features
 
-- tracks full workspace delta for each prompt cycle
-- works for changes made via `edit`, `write`, `bash`, custom tools, or external file mutations during the prompt cycle
+- tracks prompt-cycle file deltas without a full workspace scan on every prompt
+- captures `edit` and `write` changes per file, with full-workspace fallback after broader mutators like `bash` or unknown custom tools
 - auto-opens when a prompt cycle changes files
 - inline diff viewer with line numbers and pi-native fragment highlighting for true single-line replacements
 - deleted and binary-file changes supported
@@ -109,5 +109,6 @@ Apache-2.0
 ## Limitations
 
 - `.git/` is skipped during snapshotting
+- external file mutations that happen outside pi tools are best-effort rather than guaranteed
 - binary files show synthetic placeholder lines rather than textual diffs
 - very large text diffs may fall back to an approximate mode to avoid excessive memory use

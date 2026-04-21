@@ -4,7 +4,7 @@ import { buildInlineDiff } from "./diff";
 import type { FileChange, InlineDiffLine } from "./types";
 import { toDisplayPath } from "./utils";
 
-interface SnapshotEntry {
+export interface SnapshotEntry {
 	absolutePath: string;
 	displayPath: string;
 	content: string | null;
@@ -21,30 +21,54 @@ export async function snapshotWorkspace(cwd: string): Promise<WorkspaceSnapshot>
 	return { files };
 }
 
+export async function snapshotFile(cwd: string, absolutePath: string): Promise<SnapshotEntry | null> {
+	try {
+		const buffer = await readFile(absolutePath);
+		return buildSnapshotEntry(cwd, absolutePath, buffer);
+	} catch {
+		return null;
+	}
+}
+
 export function diffSnapshots(before: WorkspaceSnapshot | null, after: WorkspaceSnapshot): FileChange[] {
 	if (!before) return [];
-	const paths = new Set<string>([...before.files.keys(), ...after.files.keys()]);
 	const changes: FileChange[] = [];
+
+	for (const absolutePath of collectChangedPaths(before, after)) {
+		const change = buildChange(before.files.get(absolutePath) ?? null, after.files.get(absolutePath) ?? null);
+		if (change) changes.push(change);
+	}
+
+	changes.sort((a, b) => a.path.localeCompare(b.path));
+	return changes;
+}
+
+export function collectChangedPaths(before: WorkspaceSnapshot, after: WorkspaceSnapshot): string[] {
+	const paths = new Set<string>([...before.files.keys(), ...after.files.keys()]);
+	const changedPaths: string[] = [];
 
 	for (const absolutePath of paths) {
 		const previous = before.files.get(absolutePath);
 		const next = after.files.get(absolutePath);
 		if (previous && next && previous.isBinary === next.isBinary && previous.content === next.content) continue;
-
-		if (!previous && next) {
-			changes.push(buildCreatedChange(next));
-			continue;
-		}
-		if (previous && !next) {
-			changes.push(buildDeletedChange(previous));
-			continue;
-		}
-		if (!previous || !next) continue;
-		changes.push(buildModifiedChange(previous, next));
+		if (!previous && !next) continue;
+		changedPaths.push(absolutePath);
 	}
 
-	changes.sort((a, b) => a.path.localeCompare(b.path));
-	return changes;
+	return changedPaths;
+}
+
+export function buildChange(previous: SnapshotEntry | null, next: SnapshotEntry | null): FileChange | null {
+	if (!previous && !next) return null;
+	if (!previous && next) return buildCreatedChange(next);
+	if (previous && !next) return buildDeletedChange(previous);
+	if (!previous || !next) return null;
+	return buildModifiedChange(previous, next);
+}
+
+export function setSnapshotEntry(files: Map<string, SnapshotEntry>, absolutePath: string, entry: SnapshotEntry | null) {
+	if (entry) files.set(absolutePath, entry);
+	else files.delete(absolutePath);
 }
 
 async function walkDirectory(root: string, directory: string, files: Map<string, SnapshotEntry>): Promise<void> {
@@ -59,14 +83,18 @@ async function walkDirectory(root: string, directory: string, files: Map<string,
 		if (!entry.isFile()) continue;
 
 		const buffer = await readFile(absolutePath);
-		const isBinary = buffer.includes(0);
-		files.set(absolutePath, {
-			absolutePath,
-			displayPath: toDisplayPath(root, absolutePath),
-			content: isBinary ? null : buffer.toString("utf8"),
-			isBinary,
-		});
+		files.set(absolutePath, buildSnapshotEntry(root, absolutePath, buffer));
 	}
+}
+
+function buildSnapshotEntry(root: string, absolutePath: string, buffer: Buffer): SnapshotEntry {
+	const isBinary = buffer.includes(0);
+	return {
+		absolutePath,
+		displayPath: toDisplayPath(root, absolutePath),
+		content: isBinary ? null : buffer.toString("utf8"),
+		isBinary,
+	};
 }
 
 function buildCreatedChange(file: SnapshotEntry): FileChange {

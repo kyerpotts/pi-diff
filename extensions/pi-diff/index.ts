@@ -3,7 +3,7 @@ import type { OverlayHandle, TUI } from "@mariozechner/pi-tui";
 import { Key } from "@mariozechner/pi-tui";
 import { buildSelfTestCycle } from "./harness";
 import { DiffSidebarComponent } from "./sidebar";
-import { diffSnapshots, snapshotWorkspace } from "./snapshot";
+import { collectChangedPaths, diffSnapshots, setSnapshotEntry, snapshotFile, snapshotWorkspace } from "./snapshot";
 import {
 	MIN_OVERLAY_HEIGHT,
 	OVERLAY_BOTTOM_MARGIN,
@@ -14,7 +14,19 @@ import {
 	type PersistedState,
 	type SharedState,
 } from "./types";
-import { summarizePrompt } from "./utils";
+import { resolveToolPath, summarizePrompt } from "./utils";
+
+const NON_MUTATING_TOOLS = new Set([
+	"read",
+	"find",
+	"grep",
+	"ls",
+	"web_search",
+	"code_search",
+	"fetch_content",
+	"get_search_content",
+	"questionnaire",
+]);
 
 export default function (pi: ExtensionAPI) {
 	const state: SharedState = {
@@ -22,7 +34,10 @@ export default function (pi: ExtensionAPI) {
 		sidebarVisible: false,
 		focusRequested: false,
 		promptPreview: "",
-		startSnapshot: null,
+		workspaceSnapshot: null,
+		cycleBeforeFiles: new Map(),
+		cycleAfterFiles: new Map(),
+		pendingTrackedFiles: new Map(),
 		handle: null,
 		component: null,
 		requestRender: null,
@@ -110,12 +125,68 @@ export default function (pi: ExtensionAPI) {
 		state.requestRender?.();
 	}
 
+	function resetCycleTracking() {
+		state.workspaceSnapshot = null;
+		state.cycleBeforeFiles.clear();
+		state.cycleAfterFiles.clear();
+		state.pendingTrackedFiles.clear();
+	}
+
+	function isTrackedFileMutation(toolName: string) {
+		return toolName === "write" || toolName === "edit";
+	}
+
+	function mayMutateWorkspace(toolName: string) {
+		if (isTrackedFileMutation(toolName)) return false;
+		return !NON_MUTATING_TOOLS.has(toolName);
+	}
+
+	async function ensureWorkspaceSnapshot(cwd: string) {
+		if (!state.workspaceSnapshot) {
+			state.workspaceSnapshot = await snapshotWorkspace(cwd);
+		}
+		return state.workspaceSnapshot;
+	}
+
+	async function captureTrackedFileBefore(cwd: string, absolutePath: string) {
+		if (state.cycleBeforeFiles.has(absolutePath) || state.cycleAfterFiles.has(absolutePath)) return;
+		const current = await snapshotFile(cwd, absolutePath);
+		setSnapshotEntry(state.cycleBeforeFiles, absolutePath, current);
+		setSnapshotEntry(state.cycleAfterFiles, absolutePath, current);
+		if (state.workspaceSnapshot) {
+			setSnapshotEntry(state.workspaceSnapshot.files, absolutePath, current);
+		}
+	}
+
+	async function refreshTrackedFile(cwd: string, absolutePath: string) {
+		const current = await snapshotFile(cwd, absolutePath);
+		setSnapshotEntry(state.cycleAfterFiles, absolutePath, current);
+		if (state.workspaceSnapshot) {
+			setSnapshotEntry(state.workspaceSnapshot.files, absolutePath, current);
+		}
+	}
+
+	async function syncWorkspaceMutation(cwd: string) {
+		const baseline = await ensureWorkspaceSnapshot(cwd);
+		const before = { files: new Map(baseline.files) };
+		const after = await snapshotWorkspace(cwd);
+
+		for (const absolutePath of collectChangedPaths(before, after)) {
+			if (!state.cycleBeforeFiles.has(absolutePath) && !state.cycleAfterFiles.has(absolutePath)) {
+				setSnapshotEntry(state.cycleBeforeFiles, absolutePath, before.files.get(absolutePath) ?? null);
+			}
+			setSnapshotEntry(state.cycleAfterFiles, absolutePath, after.files.get(absolutePath) ?? null);
+		}
+
+		state.workspaceSnapshot = after;
+	}
+
 	pi.on("session_start", async (_event, ctx) => {
 		state.lastCycle = null;
 		state.sidebarVisible = false;
 		state.focusRequested = false;
 		state.promptPreview = "";
-		state.startSnapshot = null;
+		resetCycleTracking();
 		state.handle = null;
 		state.component = null;
 		state.requestRender = null;
@@ -135,20 +206,49 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async () => {
-		state.startSnapshot = null;
+		resetCycleTracking();
 		state.handle = null;
 		state.component = null;
 		state.requestRender = null;
 	});
 
-	pi.on("before_agent_start", async (event, ctx) => {
+	pi.on("before_agent_start", async (event) => {
 		state.promptPreview = summarizePrompt(event.prompt);
-		state.startSnapshot = await snapshotWorkspace(ctx.cwd);
+		resetCycleTracking();
+	});
+
+	pi.on("tool_call", async (event, ctx) => {
+		if (isTrackedFileMutation(event.toolName)) {
+			const absolutePath = resolveToolPath(ctx.cwd, event.input.path as string);
+			await captureTrackedFileBefore(ctx.cwd, absolutePath);
+			state.pendingTrackedFiles.set(event.toolCallId, absolutePath);
+			return;
+		}
+
+		if (mayMutateWorkspace(event.toolName)) {
+			await ensureWorkspaceSnapshot(ctx.cwd);
+		}
+	});
+
+	pi.on("tool_result", async (event, ctx) => {
+		if (isTrackedFileMutation(event.toolName)) {
+			const absolutePath = state.pendingTrackedFiles.get(event.toolCallId)
+				?? resolveToolPath(ctx.cwd, event.input.path as string);
+			state.pendingTrackedFiles.delete(event.toolCallId);
+			await refreshTrackedFile(ctx.cwd, absolutePath);
+			return;
+		}
+
+		if (mayMutateWorkspace(event.toolName)) {
+			await syncWorkspaceMutation(ctx.cwd);
+		}
 	});
 
 	pi.on("agent_end", async (_event, ctx) => {
-		const files = diffSnapshots(state.startSnapshot, await snapshotWorkspace(ctx.cwd));
-		state.startSnapshot = null;
+		const files = diffSnapshots(
+			{ files: state.cycleBeforeFiles },
+			{ files: state.cycleAfterFiles },
+		);
 		const totalAdditions = files.reduce((sum, file) => sum + file.additions, 0);
 		const totalRemovals = files.reduce((sum, file) => sum + file.removals, 0);
 		state.lastCycle = {
@@ -158,6 +258,7 @@ export default function (pi: ExtensionAPI) {
 			totalAdditions,
 			totalRemovals,
 		};
+		resetCycleTracking();
 		persistState();
 		ctx.ui.setStatus("pi-diff", updateStatus(ctx.ui.theme));
 		state.component?.resetForNewCycle();
