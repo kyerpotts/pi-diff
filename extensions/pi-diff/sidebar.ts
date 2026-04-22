@@ -1,8 +1,8 @@
 import type { Theme } from "@mariozechner/pi-coding-agent";
 import type { Component, TUI } from "@mariozechner/pi-tui";
 import { Key, matchesKey, truncateToWidth, visibleWidth } from "@mariozechner/pi-tui";
-import { renderViewerDiff } from "./diff";
-import { MIN_OVERLAY_HEIGHT, OVERLAY_BOTTOM_MARGIN, type ActivePane, type SharedState } from "./types";
+import { renderViewerDiff } from "./diff.ts";
+import { MIN_OVERLAY_HEIGHT, OVERLAY_BOTTOM_MARGIN, type ActivePane, type FileChange, type SharedState, type SidebarView } from "./types.ts";
 
 export class DiffSidebarComponent implements Component {
 	private activePane: ActivePane = "files";
@@ -17,6 +17,9 @@ export class DiffSidebarComponent implements Component {
 		private callbacks: {
 			onRequestRender: () => void;
 			onCloseFocus: () => void;
+			onSelectView: (view: SidebarView) => void;
+			onRefreshGitDiff: () => void;
+			onToggleGitDiffPolling: () => void;
 		},
 	) {}
 
@@ -27,15 +30,49 @@ export class DiffSidebarComponent implements Component {
 		this.activePane = "files";
 	}
 
+	resetForViewSwitch() {
+		this.selectedFileIndex = 0;
+		this.fileScroll = 0;
+		this.viewerScroll = 0;
+		this.activePane = "files";
+	}
+
 	handleInput(data: string): void {
 		this.syncSelection();
-		const files = this.state.lastCycle?.files ?? [];
+		const files = this.getActiveFiles();
 		const bodyHeight = this.getBodyHeight();
 		const fileViewport = Math.max(1, bodyHeight - 2);
 		const viewerViewport = Math.max(1, bodyHeight - 1);
+		const lower = data.toLowerCase();
 
-		if (matchesKey(data, Key.escape)) {
+		if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("h"))) {
 			this.callbacks.onCloseFocus();
+			return;
+		}
+
+		if (data === "1" || lower === "p") {
+			this.callbacks.onSelectView("prompt-cycle");
+			return;
+		}
+		if (data === "2" || lower === "g") {
+			this.callbacks.onSelectView("git-diff");
+			return;
+		}
+		if (data === "[") {
+			this.callbacks.onSelectView(this.state.activeView === "prompt-cycle" ? "git-diff" : "prompt-cycle");
+			return;
+		}
+		if (data === "]") {
+			this.callbacks.onSelectView(this.state.activeView === "prompt-cycle" ? "git-diff" : "prompt-cycle");
+			return;
+		}
+
+		if ((lower === "r") && this.state.activeView === "git-diff") {
+			this.callbacks.onRefreshGitDiff();
+			return;
+		}
+		if ((lower === "a") && this.state.activeView === "git-diff") {
+			this.callbacks.onToggleGitDiffPolling();
 			return;
 		}
 
@@ -85,31 +122,24 @@ export class DiffSidebarComponent implements Component {
 		const totalHeight = this.getOverlayHeight();
 		const innerWidth = Math.max(1, width - 2);
 		const bodyHeight = this.getBodyHeight();
-		const cycle = this.state.lastCycle;
-		const files = cycle?.files ?? [];
+		const files = this.getActiveFiles();
 		const viewerOnly = this.activePane === "viewer";
 		const filePaneWidth = viewerOnly ? 0 : this.getFilePaneWidth(innerWidth);
 		const separatorWidth = viewerOnly ? 0 : 1;
 		const viewerWidth = Math.max(16, innerWidth - filePaneWidth - separatorWidth);
-
 		const leftLines = viewerOnly ? [] : this.buildFilePane(filePaneWidth, bodyHeight);
 		const rightLines = this.buildViewerPane(viewerWidth, bodyHeight);
 		const lines: string[] = [];
+		const activeSummary = this.getActiveSummary();
 
-		const headerTitle = this.theme.fg("accent", this.theme.bold("Recent prompt-cycle diff"));
+		const headerTitle = this.theme.fg("accent", this.theme.bold("Workspace diff sidebar"));
 		const focusState = this.state.handle?.isFocused() ? this.theme.fg("warning", " focused") : this.theme.fg("dim", " passive");
-		const summary = cycle
-			? files.length > 0
-				? this.theme.fg("text", `${files.length} file${files.length === 1 ? "" : "s"}`) +
-					` ${this.theme.fg("toolDiffAdded", `+${cycle.totalAdditions}`)} ${this.theme.fg("toolDiffRemoved", `-${cycle.totalRemovals}`)}`
-				: this.theme.fg("dim", "No file changes in last prompt cycle")
-			: this.theme.fg("dim", "No tracked prompt cycle yet");
-		const prompt = cycle?.promptPreview ? `Prompt: ${cycle.promptPreview}` : "Prompt: —";
 
 		lines.push(this.theme.fg("border", `╭${"─".repeat(innerWidth)}╮`));
 		lines.push(this.row(innerWidth, `${headerTitle}${focusState}`));
-		lines.push(this.row(innerWidth, summary));
-		lines.push(this.row(innerWidth, this.theme.fg("dim", prompt)));
+		lines.push(this.row(innerWidth, this.renderTabs(innerWidth)));
+		lines.push(this.row(innerWidth, activeSummary.summary));
+		lines.push(this.row(innerWidth, this.theme.fg("dim", activeSummary.detail)));
 		lines.push(this.theme.fg("border", `├${"─".repeat(innerWidth)}┤`));
 
 		for (let i = 0; i < bodyHeight; i++) {
@@ -130,8 +160,8 @@ export class DiffSidebarComponent implements Component {
 		}
 
 		lines.push(this.theme.fg("border", `├${"─".repeat(innerWidth)}┤`));
-		lines.push(this.row(innerWidth, this.theme.fg("dim", "Tab/←/→ switch panes • Ctrl+Alt+D toggle • /diff-sidebar-focus focus")));
-		lines.push(this.row(innerWidth, this.theme.fg("dim", "Files: ↑↓ PgUp PgDn Home End • Viewer: ↑↓ PgUp PgDn Home End • Esc unfocus")));
+		lines.push(this.row(innerWidth, this.theme.fg("dim", "1/P prompt • 2/G git • R refresh • A live poll • Tab/←/→ panes")));
+		lines.push(this.row(innerWidth, this.theme.fg("dim", "↑↓ PgUp PgDn Home End • Ctrl+H/L focus • Ctrl+. hide • Esc unfocus")));
 		lines.push(this.theme.fg("border", `╰${"─".repeat(innerWidth)}╯`));
 		return lines.slice(0, totalHeight);
 	}
@@ -143,7 +173,7 @@ export class DiffSidebarComponent implements Component {
 	}
 
 	private getBodyHeight() {
-		return Math.max(4, this.getOverlayHeight() - 9);
+		return Math.max(4, this.getOverlayHeight() - 10);
 	}
 
 	private getOverlayHeight() {
@@ -155,8 +185,89 @@ export class DiffSidebarComponent implements Component {
 		return clamp(24, ideal, Math.max(24, innerWidth - 24));
 	}
 
+	private getActiveFiles() {
+		return this.state.activeView === "git-diff" ? this.state.gitDiff.files : (this.state.lastCycle?.files ?? []);
+	}
+
+	private getActiveSummary() {
+		if (this.state.activeView === "prompt-cycle") {
+			const cycle = this.state.lastCycle;
+			if (!cycle) {
+				return {
+					summary: this.theme.fg("dim", "No tracked prompt cycle yet"),
+					detail: "Prompt: —",
+				};
+			}
+			if (cycle.files.length === 0) {
+				return {
+					summary: this.theme.fg("dim", "No file changes in last prompt cycle"),
+					detail: `Prompt: ${cycle.promptPreview || "—"}`,
+				};
+			}
+			return {
+				summary:
+					this.theme.fg("text", `${cycle.files.length} file${cycle.files.length === 1 ? "" : "s"}`) +
+					` ${this.theme.fg("toolDiffAdded", `+${cycle.totalAdditions}`)} ${this.theme.fg("toolDiffRemoved", `-${cycle.totalRemovals}`)}`,
+				detail: `Prompt: ${cycle.promptPreview || "—"}`,
+			};
+		}
+
+		const gitDiff = this.state.gitDiff;
+		if (gitDiff.status === "idle" || gitDiff.status === "loading") {
+			const previousSummary = gitDiff.files.length > 0
+				? `${gitDiff.files.length} file${gitDiff.files.length === 1 ? "" : "s"} ${this.theme.fg("toolDiffAdded", `+${gitDiff.totalAdditions}`)} ${this.theme.fg("toolDiffRemoved", `-${gitDiff.totalRemovals}`)}`
+				: "No cached git diff yet";
+			return {
+				summary: this.theme.fg("warning", "Refreshing git diff…"),
+				detail: `${previousSummary} ${this.theme.fg("dim", `• ${this.getGitDiffPollingLabel()}`)}`,
+			};
+		}
+		if (gitDiff.status === "not_repo") {
+			return {
+				summary: this.theme.fg("dim", "No git repository detected"),
+				detail: `${gitDiff.message ?? "Git diff is unavailable here."} ${this.theme.fg("dim", `• ${this.getGitDiffPollingLabel()}`)}`,
+			};
+		}
+		if (gitDiff.status === "error") {
+			return {
+				summary: this.theme.fg("warning", "Git diff refresh failed"),
+				detail: `${gitDiff.message ?? "Failed to load git diff."} ${this.theme.fg("dim", `• ${this.getGitDiffPollingLabel()}`)}`,
+			};
+		}
+		if (gitDiff.files.length === 0) {
+			return {
+				summary: this.theme.fg("dim", gitDiff.message ?? "Working tree matches HEAD."),
+				detail: `${gitDiff.repoRoot ? `Repo: ${gitDiff.repoRoot}` : "Repo: —"} ${this.theme.fg("dim", `• ${this.getGitDiffPollingLabel()}`)}`,
+			};
+		}
+		return {
+			summary:
+				this.theme.fg("text", `${gitDiff.files.length} file${gitDiff.files.length === 1 ? "" : "s"}`) +
+				` ${this.theme.fg("toolDiffAdded", `+${gitDiff.totalAdditions}`)} ${this.theme.fg("toolDiffRemoved", `-${gitDiff.totalRemovals}`)}`,
+			detail: `${gitDiff.repoRoot ? `Repo: ${gitDiff.repoRoot}` : "Repo: —"} ${this.theme.fg("dim", `• ${this.getGitDiffPollingLabel()}`)}`,
+		};
+	}
+
+	private renderTabs(innerWidth: number) {
+		const promptTab = this.formatTab("1 Prompt cycle", this.state.activeView === "prompt-cycle");
+		const gitTab = this.formatTab("2 Git diff", this.state.activeView === "git-diff");
+		return truncateToWidth(`${promptTab} ${gitTab}`, innerWidth, "...", true);
+	}
+
+	private formatTab(label: string, active: boolean) {
+		const text = ` ${label} `;
+		if (active) {
+			return this.theme.bg("selectedBg", this.theme.fg("text", this.theme.bold(text)));
+		}
+		return this.theme.fg("muted", `[${label}]`);
+	}
+
+	private getGitDiffPollingLabel() {
+		return this.state.gitDiffPollingEnabled ? "live poll on" : "live poll off";
+	}
+
 	private selectFile(index: number, fileViewport: number) {
-		const files = this.state.lastCycle?.files ?? [];
+		const files = this.getActiveFiles();
 		if (files.length === 0) {
 			this.selectedFileIndex = 0;
 			this.fileScroll = 0;
@@ -173,7 +284,7 @@ export class DiffSidebarComponent implements Component {
 	}
 
 	private syncSelection() {
-		const files = this.state.lastCycle?.files ?? [];
+		const files = this.getActiveFiles();
 		if (files.length === 0) {
 			this.selectedFileIndex = 0;
 			this.fileScroll = 0;
@@ -185,12 +296,13 @@ export class DiffSidebarComponent implements Component {
 	}
 
 	private buildFilePane(width: number, bodyHeight: number) {
-		const files = this.state.lastCycle?.files ?? [];
+		const files = this.getActiveFiles();
 		const lines: string[] = [];
 		const headerColor = this.activePane === "files" ? "accent" : "muted";
-		lines.push(this.theme.fg(headerColor, this.theme.bold(`Files (${files.length})`)));
+		const title = this.state.activeView === "git-diff" ? "Files (git diff)" : `Files (${files.length})`;
+		lines.push(this.theme.fg(headerColor, this.theme.bold(title)));
 		if (files.length === 0) {
-			lines.push(this.theme.fg("dim", "No changed files."));
+			lines.push(this.theme.fg("dim", this.getEmptyFilesMessage()));
 			while (lines.length < bodyHeight) lines.push("");
 			return lines;
 		}
@@ -223,14 +335,14 @@ export class DiffSidebarComponent implements Component {
 	}
 
 	private buildViewerPane(width: number, bodyHeight: number) {
-		const files = this.state.lastCycle?.files ?? [];
+		const files = this.getActiveFiles();
 		const selected = files[this.selectedFileIndex];
 		const lines: string[] = [];
 		const headerColor = this.activePane === "viewer" ? "accent" : "muted";
 		lines.push(this.theme.fg(headerColor, this.theme.bold("Inline view")));
 
 		if (!selected) {
-			lines.push(this.theme.fg("dim", "Select a changed file to inspect it."));
+			lines.push(this.theme.fg("dim", this.getEmptyViewerMessage()));
 			while (lines.length < bodyHeight) lines.push("");
 			return lines;
 		}
@@ -241,7 +353,8 @@ export class DiffSidebarComponent implements Component {
 				: selected.kind === "deleted"
 					? this.theme.fg("error", "deleted")
 					: this.theme.fg("text", "modified");
-		const summary = `${kind}${this.theme.fg("dim", " in workspace delta")} ${this.theme.fg("toolDiffAdded", `+${selected.additions}`)} ${this.theme.fg("toolDiffRemoved", `-${selected.removals}`)}`;
+		const sourceLabel = this.state.activeView === "git-diff" ? "git delta" : "workspace delta";
+		const summary = `${kind}${this.theme.fg("dim", ` in ${sourceLabel}`)} ${this.theme.fg("toolDiffAdded", `+${selected.additions}`)} ${this.theme.fg("toolDiffRemoved", `-${selected.removals}`)}`;
 		lines[0] = `${this.theme.fg(headerColor, this.theme.bold("Inline view"))} ${this.theme.fg("dim", "•")} ${this.theme.fg("text", selected.path)}`;
 		lines.push(summary + (selected.approximate ? this.theme.fg("warning", " [approximate diff]") : ""));
 
@@ -261,6 +374,28 @@ export class DiffSidebarComponent implements Component {
 				: `${renderedDiffLines.length} line${renderedDiffLines.length === 1 ? "" : "s"}`;
 		lines.push(this.theme.fg("dim", `Scroll ${scrollInfo}`));
 		return lines.slice(0, bodyHeight);
+	}
+
+	private getEmptyFilesMessage() {
+		if (this.state.activeView === "prompt-cycle") {
+			return this.state.lastCycle ? "No changed files." : "Run a prompt that changes files.";
+		}
+		const gitDiff = this.state.gitDiff;
+		if (gitDiff.status === "idle" || gitDiff.status === "loading") return "Refreshing git diff…";
+		if (gitDiff.status === "not_repo") return "Git diff is unavailable here.";
+		if (gitDiff.status === "error") return "Git diff failed to load.";
+		return gitDiff.message ?? "Working tree matches HEAD.";
+	}
+
+	private getEmptyViewerMessage() {
+		if (this.state.activeView === "prompt-cycle") {
+			return this.state.lastCycle ? "Select a changed file to inspect it." : "Switch to Git diff or run a prompt that changes files.";
+		}
+		const gitDiff = this.state.gitDiff;
+		if (gitDiff.status === "idle" || gitDiff.status === "loading") return "Refreshing git diff…";
+		if (gitDiff.status === "not_repo") return gitDiff.message ?? "Git diff is unavailable here.";
+		if (gitDiff.status === "error") return gitDiff.message ?? "Git diff failed to load.";
+		return gitDiff.message ?? "Working tree matches HEAD.";
 	}
 }
 

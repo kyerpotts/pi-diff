@@ -1,5 +1,5 @@
-import { buildInlineDiff } from "./diff";
-import type { FileChange, LastPromptCycle } from "./types";
+import { buildInlineDiff } from "./inline-diff.ts";
+import type { FileChange, LastPromptCycle } from "./types.ts";
 
 export function buildSelfTestCycle(): LastPromptCycle {
 	const samples: Array<{ path: string; before: string; after: string }> = [

@@ -1,8 +1,8 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { buildInlineDiff } from "./diff";
-import type { FileChange, InlineDiffLine } from "./types";
-import { toDisplayPath } from "./utils";
+import { buildInlineDiff } from "./inline-diff.ts";
+import type { FileChange, InlineDiffLine } from "./types.ts";
+import { toDisplayPath } from "./utils.ts";
 
 export interface SnapshotEntry {
 	absolutePath: string;
